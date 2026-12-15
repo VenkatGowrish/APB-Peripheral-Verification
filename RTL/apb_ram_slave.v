@@ -1,72 +1,116 @@
 
-module apb_ram_slave (
+module apb_slave (
 
-    // Clock and reset
-    input  wire        PCLK,
-    input  wire        PRESETn,
+    // Clock and Reset
+    input wire PCLK,
+    input wire PRESETn,
 
-    // APB control signals
-    input  wire        PSEL,
-    input  wire        PENABLE,
-    input  wire        PWRITE,
+    // APB Interface Signals
+    input wire [31:0] PADDR,
+    input wire        PSEL,
+    input wire        PENABLE,
+    input wire        PWRITE,
+    input wire [31:0] PWDATA,
 
-    // APB address and data
-    input  wire [31:0] PADDR,
-    input  wire [31:0] PWDATA,
-
-    // APB response signals
-    output reg  [31:0] PRDATA,
-    output wire        PREADY,
-    output wire        PSLVERR
+    // APB Response Signals
+    output reg [31:0] PRDATA,
+    output reg        PREADY,
+    output reg        PSLVERR
 );
 
-    // 256 locations, each 32 bits wide
-    reg [31:0] mem [0:255];
+    // Register bank: 16 registers, each 32 bits wide
+    reg [31:0] registers [0:15];
 
-    // Address decoding
-    wire [7:0] word_addr;
-    wire       valid_addr;
+    // Internal signals
+    wire [3:0] word_addr;
+    wire       address_valid;
 
-    // Decode word address
-    assign word_addr = PADDR[9:2];
+    integer i;
 
-    // Valid address:
-    // 0x00000000 to 0x000003FC
-    // Address must be word aligned
-    assign valid_addr =
-        (PADDR[31:10] == 0) &&
+    // ------------------------------------------------
+    // 1. ADDRESS DECODING
+    // ------------------------------------------------
+
+    // Each register occupies 4 bytes.
+    // PADDR[5:2] selects one of the 16 registers.
+    assign word_addr = PADDR[5:2];
+
+    // Valid address range: 0x00 to 0x3C
+    // Address must be word aligned.
+    assign address_valid =
+        (PADDR[31:6] == 0) &&
         (PADDR[1:0] == 2'b00);
 
-    // Slave is always ready (zero wait states)
-    assign PREADY = 1'b1;
+    // ------------------------------------------------
+    // 2. APB SLAVE OPERATION
+    // ------------------------------------------------
 
-    // Error during invalid APB access
-    assign PSLVERR =
-        PSEL && PENABLE && !valid_addr;
-
-    // Read operation
-    always @(*) begin
-
-        PRDATA = 32'b0;
-
-        if (PSEL && PENABLE && !PWRITE && valid_addr)
-            PRDATA = mem[word_addr];
-
-    end
-
-    // Write operation
     always @(posedge PCLK or negedge PRESETn) begin
 
+        // --------------------------------------------
+        // RESET OPERATION
+        // --------------------------------------------
+
         if (!PRESETn) begin
-            // Memory is not reset
+
+            PRDATA <= 32'b0;
+            PREADY <= 1'b0;
+            PSLVERR <= 1'b0;
+
+            // Clear all 16 registers
+            for (i = 0; i < 16; i = i + 1) begin
+                registers[i] <= 32'b0;
+            end
+
         end
 
         else begin
 
-            if (PSEL && PENABLE && PREADY &&
-                PWRITE && valid_addr) begin
+            // Default response signals
+            PREADY <= 1'b0;
+            PSLVERR <= 1'b0;
 
-                mem[word_addr] <= PWDATA;
+            // ----------------------------------------
+            // ACCESS PHASE
+            // ----------------------------------------
+
+            if (PSEL && PENABLE) begin
+
+                // Slave completes the transfer
+                PREADY <= 1'b1;
+
+                // ------------------------------------
+                // VALID ADDRESS
+                // ------------------------------------
+
+                if (address_valid) begin
+
+                    // WRITE OPERATION
+                    if (PWRITE == 1'b1) begin
+
+                        registers[word_addr] <= PWDATA;
+
+                    end
+
+                    // READ OPERATION
+                    else begin
+
+                        PRDATA <= registers[word_addr];
+
+                    end
+
+                end
+
+                // ------------------------------------
+                // INVALID ADDRESS
+                // ------------------------------------
+
+                else begin
+
+                    PSLVERR <= 1'b1;
+                    PRDATA <= 32'b0;
+
+                end
 
             end
 
